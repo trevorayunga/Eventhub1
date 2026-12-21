@@ -4,8 +4,13 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///./tickets.db"))
+url = os.getenv("DATABASE_URL", "sqlite:///./tickets.db")
+# Neon gives postgresql://, but SQLAlchemy needs the psycopg 3 driver named
+if url.startswith("postgresql://"):
+    url = url.replace("postgresql://", "postgresql+psycopg://", 1)
 
+# pre-ping replaces connections dropped while Neon was asleep
+engine = create_engine(url, pool_pre_ping=True)
 
 class Base(DeclarativeBase):
     pass
