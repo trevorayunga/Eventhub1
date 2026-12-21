@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #1e3a8a;
-  --color-flare: #f97316;
+  --color-ink: #5b21b6;    /* purple */
+  --color-flare: #facc15;  /* complementary yellow */
   --font-display: "Bricolage Grotesque", sans-serif;
 }
 
 @layer base {
-  body { @apply bg-slate-50 text-slate-900; }
+  body { @apply min-h-screen bg-linear-to-br from-violet-100 via-fuchsia-50 to-amber-50 text-slate-900; }
   h1, h2 { @apply font-display font-extrabold text-ink; }
-  input { @apply w-full rounded border border-slate-300 bg-white p-3; }
-  button { @apply cursor-pointer rounded bg-flare px-4 py-2 font-semibold text-slate-950; }
+  input { @apply w-full rounded-lg border-2 border-violet-200 bg-white p-3 focus:border-ink; }
+  button { @apply cursor-pointer rounded-full bg-flare px-5 py-2 font-semibold text-violet-950 hover:bg-yellow-300; }
 }
