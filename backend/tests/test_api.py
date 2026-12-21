@@ -4,107 +4,127 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app import auth as auth_module
-from app.auth import firebase_verifier
-from app.db import Base, get_db
-from app.main import app
+from app import auth, db, main
 
-EVENT = {"title": "Meetup", "venue": "iHub",
-         "starts_at": "2027-02-12T18:00:00", "capacity": 2}
+app = main.app
+PASSWORD = "password123"
+EVENT = {"title": "Meetup", "description": "Talks and networking", "category": "Tech",
+         "venue": "iHub", "city": "Nairobi", "starts_at": "2027-02-12T18:00:00",
+         "ends_at": "2027-02-12T21:00:00", "price": 500, "capacity": 2}
 
 
 def fake_firebase():
     def verify(token):
         if token == "bad":
             raise ValueError("bad token")
-        return {"email": "a@x.com", "email_verified": token == "ok"}
+        return {"email": "social@x.com", "email_verified": token == "ok"}
     return verify
 
 
 @pytest.fixture
-def client():
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
-                           poolclass=StaticPool)
-    Base.metadata.create_all(engine)
+def client(monkeypatch):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
     def test_db():
         with Session(engine) as session:
             yield session
 
-    app.dependency_overrides[get_db] = test_db
-    app.dependency_overrides[firebase_verifier] = fake_firebase
-    yield TestClient(app)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setenv("ADMIN_EMAIL", "admin@x.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    app.dependency_overrides[db.get_db] = test_db
+    app.dependency_overrides[auth.firebase_verifier] = fake_firebase
+    with TestClient(app) as test_client:  # creates tables and the admin
+        yield test_client
     app.dependency_overrides.clear()
 
 
-def signup(client, email):
-    body = {"email": email, "password": "password123"}
-    return client.post("/auth/register", json=body).json()
+def header(response):
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def header(tokens):
-    return {"Authorization": f"Bearer {tokens['access_token']}"}
+def signup(client, email, role="user"):
+    return client.post("/auth/register", json={"email": email, "password": PASSWORD, "role": role})
 
 
-def test_email_auth(client):
-    tokens = signup(client, "a@x.com")
-    body = {"email": "a@x.com", "password": "password123"}
-    assert client.post("/auth/register", json=body).status_code == 409
-    assert client.post("/auth/login", json=body).status_code == 200
-    wrong = {**body, "password": "wrongpass1"}
-    assert client.post("/auth/login", json=wrong).status_code == 401
-    refresh = {"token": tokens["refresh_token"]}
-    assert client.post("/auth/refresh", json=refresh).status_code == 200
-    access = {"token": tokens["access_token"]}
-    assert client.post("/auth/refresh", json=access).status_code == 401
-    assert client.get("/tickets").status_code == 401
+def login(client, email, **extra):
+    return client.post("/auth/login", json={"email": email, "password": PASSWORD, **extra})
+
+
+def test_auth(client):
+    first = signup(client, "a@x.com")
+    assert signup(client, "a@x.com").status_code == 409
+    assert login(client, "a@x.com", role="user").status_code == 200
+    assert login(client, "a@x.com", role="organizer").status_code == 403
+    assert login(client, "a@x.com", password="wrongpass1").status_code == 401
+    assert client.get("/me", headers=header(first)).json()["role"] == "user"
+    token = first.json()["refresh_token"]
+    assert client.post("/auth/refresh", json={"token": token}).status_code == 200
+    assert client.get("/me").status_code == 401
 
 
 def test_social_auth(client):
-    signup(client, "a@x.com")
-    assert client.post("/auth/firebase", json={"token": "bad"}).status_code == 401
-    assert client.post("/auth/firebase", json={"token": "unverified"}).status_code == 401
-    assert client.post("/auth/firebase", json={"token": "ok"}).status_code == 200
-    body = {"email": "a@x.com", "password": "password123"}
-    assert client.post("/auth/login", json=body).status_code == 401  # password removed
+    def social(token):
+        return client.post("/auth/firebase", json={"token": token, "role": "organizer"})
+    assert social("bad").status_code == 401
+    assert social("unverified").status_code == 401
+    me = client.get("/me", headers=header(social("ok"))).json()
+    assert (me["role"], me["approved"]) == ("organizer", False)
 
 
-def test_events_and_tickets(client):
-    a = header(signup(client, "a@x.com"))
-    b = header(signup(client, "b@x.com"))
-    c = header(signup(client, "c@x.com"))
+def test_roles_events_and_tickets(client):
+    admin = header(login(client, "admin@x.com", role="user"))
+    org = header(signup(client, "org@x.com", "organizer"))
+    other = header(signup(client, "other@x.com", "organizer"))
+    a, b, c = (header(signup(client, f"{n}@x.com")) for n in "abc")
 
-    assert client.post("/events", json=EVENT, headers=a).status_code == 201
-    assert client.put("/events/1", json=EVENT, headers=b).status_code == 403
-    assert client.put("/events/1", json=EVENT, headers=a).status_code == 200
+    assert client.post("/events", json=EVENT, headers=org).status_code == 403
+    assert client.get("/admin/organizers", headers=a).status_code == 403
+    pending = client.get("/admin/organizers", headers=admin).json()
+    for user in pending:
+        assert client.post(f"/admin/organizers/{user['id']}/approve", headers=admin).status_code == 200
+    assert client.post("/admin/organizers/999/approve", headers=admin).status_code == 404
 
+    assert client.post("/events", json=EVENT, headers=org).status_code == 201
+    bad_times = {**EVENT, "ends_at": EVENT["starts_at"]}
+    assert client.post("/events", json=bad_times, headers=org).status_code == 422
+    assert client.get("/events/1").json()["remaining"] == 2
+    assert client.get("/events/9").status_code == 404
+    assert client.put("/events/1", json=EVENT, headers=other).status_code == 403
+    assert client.put("/events/1", json=EVENT, headers=org).status_code == 200
+
+    assert client.post("/events/1/tickets", headers=org).status_code == 403
+    ticket = client.post("/events/1/tickets", headers=a).json()
+    assert ticket["price_paid"] == 500
+    assert client.post("/events/1/tickets", headers=a).status_code == 409
     assert client.post("/events/1/tickets", headers=b).status_code == 201
-    assert client.post("/events/1/tickets", headers=b).status_code == 409  # duplicate
-    assert client.get("/events").json()[0]["sold"] == 1
-    assert client.post("/events/1/tickets", headers=a).status_code == 201
-    assert client.post("/events/1/tickets", headers=c).status_code == 409  # sold out
-    assert client.post("/events/9/tickets", headers=c).status_code == 404
+    assert client.post("/events/1/tickets", headers=c).status_code == 409
+    assert len(client.get("/tickets", headers=a).json()) == 1
 
-    assert len(client.get("/tickets", headers=b).json()) == 1
     smaller = {**EVENT, "capacity": 1}
-    assert client.put("/events/1", json=smaller, headers=a).status_code == 409
-    assert client.delete("/events/1", headers=a).status_code == 409
+    assert client.put("/events/1", json=smaller, headers=org).status_code == 409
+    assert client.delete("/events/1", headers=org).status_code == 409
+    url = f"/tickets/{ticket['code']}"
+    assert client.delete(url, headers=b).status_code == 404
+    assert client.delete(url, headers=a).status_code == 204
+    assert client.get("/events/1").json()["remaining"] == 1
 
-    assert client.post("/events", json=EVENT, headers=a).status_code == 201
-    assert client.delete("/events/2", headers=a).status_code == 204
-    assert client.delete("/events/2", headers=a).status_code == 404
+    client.post("/events", json=EVENT, headers=org)
+    assert client.delete("/events/2", headers=org).status_code == 204
+
+    rejected = pending[1]["id"]
+    response = client.post(f"/admin/organizers/{rejected}/reject", headers=admin)
+    assert response.json()["role"] == "user"
 
 
 def test_firebase_verifier(monkeypatch):
-    verify = firebase_verifier()
+    verify = auth.firebase_verifier()
     monkeypatch.delenv("FIREBASE_PROJECT_ID", raising=False)
     with pytest.raises(ValueError):
         verify("token")
-
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "demo")
     claims = {"iss": "https://securetoken.google.com/demo"}
-    monkeypatch.setattr(auth_module.id_token, "verify_firebase_token",
-                        lambda *args, **kwargs: claims)
+    monkeypatch.setattr(auth.id_token, "verify_firebase_token", lambda *args, **kwargs: claims)
     assert verify("token") == claims
     claims["iss"] = "someone-else"
     with pytest.raises(ValueError):
