@@ -113,6 +113,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+@app.get("/health", tags=["system"])
+def health():
+    """Answers without touching the database, for uptime checks."""
+    return {"status": "ok"}
 
 
 def require(role: str):
