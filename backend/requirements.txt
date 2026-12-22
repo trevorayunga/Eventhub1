@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pyjwt
+pwdlib[argon2]
+google-auth[requests]
+email-validator
+pytest
+pytest-cov
+httpx
