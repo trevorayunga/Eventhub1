@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, save } from "./api";
 import Auth from "./Auth";
 import { Admin, EventForm, Organizer } from "./Dashboards";
@@ -10,28 +10,37 @@ const links = { user: "My tickets", organizer: "My events", admin: "Approvals" }
 
 export default function App() {
   const go = useNavigate();
+  const adminArea = useLocation().pathname.startsWith("/admin");
   const [me, setMe] = useState(sessionStorage.getItem("access_token") ? undefined : null);
 
-  const signOut = () => { sessionStorage.clear(); setMe(null); go("/login"); };
+  const signOut = () => { sessionStorage.clear(); setMe(null); go(adminArea ? "/admin/login" : "/login"); };
   useEffect(() => {
     if (me === undefined) api("/me").then(setMe, () => { sessionStorage.clear(); setMe(null); });
   }, []);
-  const done = async (tokens) => {
+  const done = async (tokens, fromAdmin) => {
     save(tokens);
     const user = await api("/me");
+    if ((user.role === "admin") !== Boolean(fromAdmin)) {
+      sessionStorage.clear();
+      throw new Error(fromAdmin ? "This is not an admin account" : "Admins sign in at /admin/login");
+    }
     setMe(user);
     go(start[user.role]);
   };
   if (me === undefined) return <p className="p-8">Loading...</p>;
-  const only = (role, page) => (me?.role === role ? page : <Navigate to="/login" />);
+  const only = (role, page, login = "/login") => (me?.role === role ? page : <Navigate to={login} />);
 
   return (
     <>
-      <nav className="flex flex-wrap items-center gap-4 bg-ink p-4 text-white">
-        <Link to="/" className="mr-auto font-display text-2xl font-extrabold">EventHub</Link>
-        <Link to="/">Events</Link>
-        {me && <Link to={me.role === "user" ? "/tickets" : start[me.role]}>{links[me.role]}</Link>}
-        {me ? <button onClick={signOut}>Sign out</button> : <Link to="/login">Sign in</Link>}
+      <nav className={`flex flex-wrap items-center gap-4 p-4 text-white ${adminArea ? "bg-slate-900" : "bg-ink"}`}>
+        <Link to={adminArea ? "/admin" : "/"} className="mr-auto font-display text-2xl font-extrabold">
+          {adminArea ? "EventHub Admin" : "EventHub"}
+        </Link>
+        {!adminArea && <Link to="/">Events</Link>}
+        {!adminArea && me && <Link to={me.role === "user" ? "/tickets" : start[me.role]}>{links[me.role]}</Link>}
+        {me && <span className="rounded-full bg-white/20 px-3 py-1 capitalize">{me.role}</span>}
+        {me && <button onClick={signOut}>Sign out</button>}
+        {!me && !adminArea && <Link to="/login">Sign in</Link>}
       </nav>
       <main className="mx-auto max-w-6xl p-4 md:p-8">
         <Routes>
@@ -43,7 +52,8 @@ export default function App() {
           <Route path="/organizer" element={only("organizer", <Organizer me={me} />)} />
           <Route path="/organizer/new" element={only("organizer", <EventForm />)} />
           <Route path="/organizer/edit/:id" element={only("organizer", <EventForm />)} />
-          <Route path="/admin" element={only("admin", <Admin />)} />
+          <Route path="/admin/login" element={<Auth key="admin" admin onDone={done} />} />
+          <Route path="/admin" element={only("admin", <Admin />, "/admin/login")} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

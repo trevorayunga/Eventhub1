@@ -161,6 +161,8 @@ def firebase_login(body: SocialLogin, db: Session = Depends(get_db), verify=Depe
     if not user:  # the chosen role only applies to new accounts
         user = User(email=email, role=body.role, approved=body.role == "user")
         db.add(user)
+    if user.role not in (body.role, "admin"):
+        raise HTTPException(403, f"This account is registered as: {user.role}")
     user.password_hash = None
     db.commit()
     return tokens(user.id)

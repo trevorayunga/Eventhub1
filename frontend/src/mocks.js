@@ -2,8 +2,8 @@ import { http, HttpResponse } from "msw";
 
 export const event = {
   id: 1, owner_id: 2, title: "Tech Meetup", description: "Talks and networking",
-  category: "Tech", venue: "iHub", city: "Nairobi", starts_at: "2027-02-12T18:00:00",
-  ends_at: "2027-02-12T21:00:00", price: 500, capacity: 100, sold: 0, remaining: 100, image_url: "",
+  category: "Tech", venue: "iHub", city: "Nairobi", starts_at: "2099-02-12T18:00:00",
+    ends_at: "2099-02-12T21:00:00", price: 500, capacity: 100, sold: 0, remaining: 100, image_url: "",
 };
 export const user = { id: 1, email: "a@x.com", role: "user", approved: true };
 export const organizer = { id: 2, email: "org@x.com", role: "organizer", approved: true };

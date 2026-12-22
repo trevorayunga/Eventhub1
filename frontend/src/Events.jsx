@@ -22,7 +22,10 @@ function Cover({ event }) {
 export function Home() {
   const { data, error } = useLoad("/events");
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("All");
+  const categories = ["All", ...new Set((data ?? []).map((e) => e.category))];
   const shown = (data ?? []).filter((e) =>
+    (category === "All" || e.category === category) &&
     `${e.title} ${e.city} ${e.category}`.toLowerCase().includes(query.toLowerCase()));
   return (
     <>
@@ -30,6 +33,14 @@ export function Home() {
         <h1 className="text-4xl text-white md:text-6xl">Find your next event</h1>
         <input aria-label="Search events" placeholder="Search by title, city or category" className="mt-6 max-w-md" value={query} onChange={(e) => setQuery(e.target.value)} />
       </section>
+         <div className="mt-6 flex flex-wrap gap-2">
+        {categories.map((c) => (
+          <button key={c} aria-pressed={c === category} onClick={() => setCategory(c)}
+            className={c === category ? "bg-ink text-white hover:bg-violet-900" : "bg-white"}>
+            {c}
+          </button>
+        ))}
+      </div>
       <p role="alert">{error}</p>
       <ul className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((e) => (
